@@ -6,8 +6,17 @@ import os
 class Settings(BaseSettings):
     APP_NAME: str = "Agentic-RAG"
     APP_ENV: str = "development"
-    DEBUG: bool = True
+    DEBUG: bool = False
     API_V1_PREFIX: str = "/api/v1"
+
+    # Comma-separated browser origins allowed to call the API
+    CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+    # Reverse proxies in front of the app that append to X-Forwarded-For
+    TRUSTED_PROXY_COUNT: int = 0
+    RATE_LIMIT_SESSIONS_PER_HOUR: int = 60
+    RATE_LIMIT_CONVERSATIONS_PER_MINUTE: int = 30
+    RATE_LIMIT_MESSAGES_PER_MINUTE: int = 20
+    RATE_LIMIT_UPLOADS_PER_MINUTE: int = 20
 
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
@@ -43,6 +52,12 @@ class Settings(BaseSettings):
 
     MAX_FILE_SIZE_MB: int = 25
     UPLOAD_DIRECTORY: str = "./uploads"
+    MAX_DOCUMENTS_PER_CONVERSATION: int = 50
+    MAX_CONCURRENT_PROCESSING: int = 3
+    MAX_CHUNKS_PER_DOCUMENT: int = 5000
+    MAX_PDF_PAGES: int = 1000
+    MAX_OCR_PAGES: int = 50
+    MAX_DOCX_UNCOMPRESSED_MB: int = 100
 
     LOG_LEVEL: str = "INFO"
 
@@ -57,6 +72,10 @@ class Settings(BaseSettings):
             f"{data.get('POSTGRES_PASSWORD')}@{data.get('POSTGRES_HOST')}:"
             f"{data.get('POSTGRES_PORT')}/{data.get('POSTGRES_DB')}"
         )
+
+    @property
+    def cors_origins(self) -> list[str]:
+        return [o.strip().rstrip("/") for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
     @property
     def max_file_size_bytes(self) -> int:

@@ -21,7 +21,7 @@ class RetrievalService:
         metadata_filters: Dict[str, Any],
         top_k: int,
     ) -> List[Tuple[DocumentChunk, float]]:
-        logger.info(f"Retrieval: strategy={strategy}, query={query!r}, conv={conversation_id}")
+        logger.info(f"Retrieval: strategy={strategy}, conv={conversation_id}")
 
         if strategy == "vector":
             chunks = vector_retrieve(db, conversation_id, query, top_k)

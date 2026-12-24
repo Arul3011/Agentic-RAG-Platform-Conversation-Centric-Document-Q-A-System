@@ -20,13 +20,13 @@ class ChunkRepository:
         vec_str = "[" + ",".join(str(v) for v in embedding) + "]"
         raw = db.execute(
             text(
-                f"SELECT id, 1 - (embedding <=> '{vec_str}'::vector) AS score "
-                f"FROM document_chunks "
-                f"WHERE conversation_id = :conv_id AND embedding IS NOT NULL "
-                f"ORDER BY embedding <=> '{vec_str}'::vector "
-                f"LIMIT :k"
+                "SELECT id, 1 - (embedding <=> CAST(:vec AS vector)) AS score "
+                "FROM document_chunks "
+                "WHERE conversation_id = :conv_id AND embedding IS NOT NULL "
+                "ORDER BY embedding <=> CAST(:vec AS vector) "
+                "LIMIT :k"
             ),
-            {"conv_id": conversation_id, "k": top_k},
+            {"conv_id": conversation_id, "vec": vec_str, "k": top_k},
         ).fetchall()
         ids = [r[0] for r in raw]
         scores = {r[0]: r[1] for r in raw}

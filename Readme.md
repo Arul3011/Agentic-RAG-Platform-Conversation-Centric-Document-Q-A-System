@@ -386,6 +386,7 @@ Open: [http://localhost:5173](http://localhost:5173)
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/health` | Health check |
+| POST | `/api/v1/sessions` | Issue an anonymous session token |
 | POST | `/api/v1/conversations` | Create a new conversation |
 | GET | `/api/v1/conversations` | List all conversations |
 | GET | `/api/v1/conversations/{id}` | Get a conversation |
@@ -395,6 +396,9 @@ Open: [http://localhost:5173](http://localhost:5173)
 | POST | `/api/v1/conversations/{id}/documents` | Upload a document |
 | GET | `/api/v1/conversations/{id}/documents` | List documents |
 | DELETE | `/api/v1/conversations/documents/{id}` | Delete a document |
+
+All `/conversations` endpoints need `Authorization: Bearer <token>` with a token from
+`POST /api/v1/sessions`. The frontend does this automatically.
 
 ---
 
@@ -416,6 +420,12 @@ Open: [http://localhost:5173](http://localhost:5173)
 | `MAX_HISTORY_MESSAGES` | `20` | Messages kept in context |
 | `SUMMARY_TRIGGER_MESSAGES` | `20` | Messages before auto-summarisation |
 | `MAX_FILE_SIZE_MB` | `25` | Maximum upload file size |
+| `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated frontend origins allowed to call the API |
+| `TRUSTED_PROXY_COUNT` | `0` | Reverse proxies that append to `X-Forwarded-For` |
+| `RATE_LIMIT_*` | see `.env.example` | Limits per client IP (sessions) or per session (the rest) |
+| `MAX_DOCUMENTS_PER_CONVERSATION`, `MAX_CONCURRENT_PROCESSING`, `MAX_CHUNKS_PER_DOCUMENT`, `MAX_PDF_PAGES`, `MAX_OCR_PAGES`, `MAX_DOCX_UNCOMPRESSED_MB` | see `.env.example` | Document processing limits |
+| `APP_ENV` | `development` | `production` disables `/docs`, `/redoc` and `/openapi.json` |
+| `DEBUG` | `false` | `true` logs all SQL, including user content |
 
 ---
 
@@ -459,8 +469,6 @@ python -m pytest tests/unit/ -v
 python -m pytest tests/ -v
 ```
 
-46 tests total — 27 unit tests, 19 integration tests.
-
 ---
 
 ## Security Notes
@@ -469,8 +477,27 @@ python -m pytest tests/ -v
 - OpenRouter and Gemini keys are **never sent to the frontend**
 - All LLM calls go through the backend: `Browser → FastAPI → OpenRouter`
 - `.env` is listed in `.gitignore`
-- File uploads are validated by type and size before processing
-- All database queries use SQLAlchemy ORM (parameterised, no raw string injection)
+- File uploads are validated by content, type and size before processing
+- All database values are passed as bound parameters
+- Each browser gets a random session token; conversations and documents are only visible to the session that created them. This isolates visitors but is not a login: anyone who can reach the API can start a session, and clearing browser storage loses access to its data
+- Rate limits are kept in process memory, so each worker counts separately
+
+### Production checklist
+
+1. Set `CORS_ORIGINS` to the deployed frontend URL, otherwise the browser blocks every request.
+2. Set `APP_ENV=production` and `DEBUG=false`.
+3. Behind a reverse proxy, set `TRUSTED_PROXY_COUNT`; at `0` all visitors share the proxy's IP and its session limit.
+4. Set `VITE_API_URL` when building the frontend.
+
+### Upgrading an existing database
+
+`conversations.owner_id` is added at startup. Existing conversations have no owner, so they are kept
+but hidden from everyone. To assign them all to your browser, open the app once, then run:
+
+```sql
+-- Pick your session first: SELECT id, created_at FROM access_sessions ORDER BY created_at DESC;
+UPDATE conversations SET owner_id = '<session id>' WHERE owner_id IS NULL;
+```
 
 ---
 

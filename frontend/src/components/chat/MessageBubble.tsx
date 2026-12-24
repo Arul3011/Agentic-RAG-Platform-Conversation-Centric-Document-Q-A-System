@@ -1,4 +1,4 @@
-import ReactMarkdown from "react-markdown";
+import { SafeMarkdown } from "./SafeMarkdown";
 import { User } from "lucide-react";
 import { SourceCards } from "./SourceCard";
 import { RetrievalBadge } from "./RetrievalBadge";
@@ -37,7 +37,7 @@ export function MessageBubble({ message }: Props) {
       <div className="flex-1 min-w-0 max-w-full md:max-w-[80%]">
         <div className="bg-base-800 border border-base-700 rounded-2xl rounded-tl-sm px-3.5 sm:px-4 py-2.5 sm:py-3">
           <div className="text-sm text-slate-200 leading-relaxed prose-invert">
-            <ReactMarkdown>{message.content}</ReactMarkdown>
+            <SafeMarkdown>{message.content}</SafeMarkdown>
           </div>
           {sources.length > 0 && <SourceCards sources={sources} />}
         </div>

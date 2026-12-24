@@ -22,6 +22,47 @@ _DEFAULT_DECISION: Dict[str, Any] = {
 }
 
 
+_STRATEGIES = {"vector", "keyword", "metadata", "hybrid", "none"}
+_FILTER_KEYS = {"document_type", "section"}  # the only keys stored on chunks
+_MAX_TOP_K = 50
+
+
+def sanitize_decision(raw: Dict[str, Any], question: str) -> Dict[str, Any]:
+    """
+    Coerce model output to known-safe values. The model reads user input and
+    file names, so its JSON is untrusted before it drives database queries.
+    """
+    strategy = raw.get("strategy")
+    if not isinstance(strategy, str) or strategy not in _STRATEGIES:
+        strategy = "hybrid"
+
+    query = raw.get("search_query")
+    if not isinstance(query, str) or not query.strip():
+        query = question
+
+    top_k = raw.get("top_k")
+    if isinstance(top_k, bool) or not isinstance(top_k, int):
+        top_k = _DEFAULT_DECISION["top_k"]
+
+    filters = raw.get("metadata_filters")
+    if not isinstance(filters, dict):
+        filters = {}
+
+    requires = raw.get("requires_retrieval")
+    return {
+        "requires_retrieval": requires if isinstance(requires, bool) else True,
+        "strategy": strategy,
+        "search_query": query.replace("\x00", "")[:2000],
+        "metadata_filters": {
+            k: v.replace("\x00", "")[:500]
+            for k, v in filters.items()
+            if k in _FILTER_KEYS and isinstance(v, str)
+        },
+        "top_k": max(1, min(top_k, _MAX_TOP_K)),
+        "reasoning": str(raw.get("reasoning", ""))[:500],
+    }
+
+
 def _make_retrieval_decision(state: AgentState) -> AgentState:
     """Node: call OpenRouter agent model to decide retrieval strategy."""
     docs_summary = [
@@ -55,10 +96,7 @@ def _make_retrieval_decision(state: AgentState) -> AgentState:
         decision = _DEFAULT_DECISION.copy()
         decision["search_query"] = state["question"]
 
-    if not decision.get("search_query"):
-        decision["search_query"] = state["question"]
-
-    state["retrieval_decision"] = decision
+    state["retrieval_decision"] = sanitize_decision(decision, state["question"])
     return state
 
 

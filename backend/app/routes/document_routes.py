@@ -2,10 +2,11 @@ from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
 from sqlalchemy.orm import Session
 from typing import List
 from app.db.database import get_db
+from app.models.conversation import Conversation
+from app.routes.deps import get_owned_conversation, get_owner_id, limit_uploads
 from app.schemas.document_schema import DocumentResponse
 from app.services.document_service import document_service
 from app.repositories.document_repository import document_repo
-from app.services.conversation_service import conversation_service
 
 router = APIRouter(prefix="/conversations", tags=["documents"])
 
@@ -24,35 +25,47 @@ def _build_response(doc) -> DocumentResponse:
     )
 
 
-@router.post("/{conversation_id}/documents", response_model=DocumentResponse, status_code=201)
+@router.post(
+    "/{conversation_id}/documents",
+    response_model=DocumentResponse,
+    status_code=201,
+    dependencies=[Depends(limit_uploads)],
+)
 def upload_document(
-    conversation_id: str,
+    conv: Conversation = Depends(get_owned_conversation),
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
 ):
-    conv = conversation_service.get(db, conversation_id)
-    if not conv:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    doc = document_service.start_processing(db, conversation_id, file)
+    doc = document_service.start_processing(db, conv.id, file)
     return _build_response(doc)
 
 
 @router.get("/{conversation_id}/documents", response_model=List[DocumentResponse])
-def list_documents(conversation_id: str, db: Session = Depends(get_db)):
-    docs = document_repo.list_by_conversation(db, conversation_id)
-    return [_build_response(d) for d in docs]
+def list_documents(
+    conv: Conversation = Depends(get_owned_conversation), db: Session = Depends(get_db)
+):
+    return [_build_response(d) for d in document_repo.list_by_conversation(db, conv.id)]
 
 
 @router.get("/{conversation_id}/documents/{document_id}", response_model=DocumentResponse)
-def get_document(conversation_id: str, document_id: str, db: Session = Depends(get_db)):
-    doc = document_repo.get(db, document_id)
-    if not doc or doc.conversation_id != conversation_id:
+def get_document(
+    document_id: str,
+    conv: Conversation = Depends(get_owned_conversation),
+    db: Session = Depends(get_db),
+):
+    doc = None if "\x00" in document_id else document_repo.get(db, document_id)
+    if not doc or doc.conversation_id != conv.id:
         raise HTTPException(status_code=404, detail="Document not found")
     return _build_response(doc)
 
 
 @router.delete("/documents/{document_id}", status_code=204)
-def delete_document(document_id: str, db: Session = Depends(get_db)):
-    ok = document_repo.delete(db, document_id)
-    if not ok:
+def delete_document(
+    document_id: str,
+    owner_id: str = Depends(get_owner_id),
+    db: Session = Depends(get_db),
+):
+    doc = None if "\x00" in document_id else document_repo.get_owned(db, document_id, owner_id)
+    if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
+    document_service.delete(db, doc)

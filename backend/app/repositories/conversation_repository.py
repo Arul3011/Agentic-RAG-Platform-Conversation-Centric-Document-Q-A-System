@@ -4,8 +4,8 @@ from app.models.conversation import Conversation
 
 
 class ConversationRepository:
-    def create(self, db: Session, title: str = "New Conversation") -> Conversation:
-        conv = Conversation(title=title)
+    def create(self, db: Session, owner_id: str, title: str = "New Conversation") -> Conversation:
+        conv = Conversation(owner_id=owner_id, title=title)
         db.add(conv)
         db.commit()
         db.refresh(conv)
@@ -14,9 +14,17 @@ class ConversationRepository:
     def get(self, db: Session, conversation_id: str) -> Optional[Conversation]:
         return db.query(Conversation).filter(Conversation.id == conversation_id).first()
 
-    def list_all(self, db: Session, limit: int = 50, offset: int = 0) -> List[Conversation]:
+    def get_owned(self, db: Session, conversation_id: str, owner_id: str) -> Optional[Conversation]:
         return (
             db.query(Conversation)
+            .filter(Conversation.id == conversation_id, Conversation.owner_id == owner_id)
+            .first()
+        )
+
+    def list_by_owner(self, db: Session, owner_id: str, limit: int = 50, offset: int = 0) -> List[Conversation]:
+        return (
+            db.query(Conversation)
+            .filter(Conversation.owner_id == owner_id)
             .order_by(Conversation.updated_at.desc())
             .limit(limit)
             .offset(offset)

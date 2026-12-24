@@ -23,6 +23,8 @@ class OpenRouterClient:
             self._client = OpenAI(
                 api_key=settings.OPENROUTER_API_KEY,
                 base_url=settings.OPENROUTER_BASE_URL,
+                timeout=60.0,  # SDK default is 10 minutes per attempt
+                max_retries=1,
             )
         return self._client
 

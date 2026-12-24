@@ -20,7 +20,7 @@ class GeminiClient:
         if self._client is None:
             try:
                 from google import genai  # noqa: import inside method
-                self._client = genai.Client()
+                self._client = genai.Client(http_options={"timeout": 60_000})  # ms
             except Exception as e:
                 raise RuntimeError(
                     f"Could not initialise google-genai client: {e}. "
