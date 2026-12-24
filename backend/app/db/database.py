@@ -16,6 +16,7 @@ engine = create_engine(
     pool_size=10,
     max_overflow=20,
     echo=settings.DEBUG,
+    hide_parameters=not settings.DEBUG,  # keep user content out of error logs
 )
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -29,12 +30,26 @@ def get_db():
         db.close()
 
 
+def ensure_owner_column(bind):
+    """
+    Add conversations.owner_id to databases created before it existed
+    (create_all never alters existing tables). Older rows keep a NULL owner,
+    which no session can read.
+    """
+    with bind.begin() as conn:
+        conn.execute(text("ALTER TABLE conversations ADD COLUMN IF NOT EXISTS owner_id VARCHAR"))
+        conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_conversations_owner_id ON conversations (owner_id)")
+        )
+
+
 def init_db():
     """Create all tables and enable pgvector."""
     with engine.connect() as conn:
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         conn.commit()
     Base.metadata.create_all(bind=engine)
+    ensure_owner_column(engine)
     logger.info("Database initialised — all tables created.")
 
 

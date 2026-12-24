@@ -1,5 +1,6 @@
 from typing import List, Optional
 from sqlalchemy.orm import Session
+from app.models.conversation import Conversation
 from app.models.document import Document
 
 
@@ -30,6 +31,17 @@ class DocumentRepository:
 
     def get(self, db: Session, document_id: str) -> Optional[Document]:
         return db.query(Document).filter(Document.id == document_id).first()
+
+    def get_owned(self, db: Session, document_id: str, owner_id: str) -> Optional[Document]:
+        return (
+            db.query(Document)
+            .join(Conversation, Conversation.id == Document.conversation_id)
+            .filter(Document.id == document_id, Conversation.owner_id == owner_id)
+            .first()
+        )
+
+    def count_by_conversation(self, db: Session, conversation_id: str) -> int:
+        return db.query(Document).filter(Document.conversation_id == conversation_id).count()
 
     def list_by_conversation(self, db: Session, conversation_id: str) -> List[Document]:
         return (

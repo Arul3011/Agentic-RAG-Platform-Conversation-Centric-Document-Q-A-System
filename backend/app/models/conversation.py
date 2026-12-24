@@ -8,6 +8,7 @@ class Conversation(Base):
     __tablename__ = "conversations"
 
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    owner_id = Column(String, nullable=True, index=True)  # access_sessions.id; NULL = legacy, inaccessible
     title = Column(String(255), nullable=False, default="New Conversation")
     summary = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())

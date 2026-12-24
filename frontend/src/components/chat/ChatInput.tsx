@@ -61,6 +61,7 @@ export function ChatInput({ onSend, onUploadClick, disabled, loading }: Props) {
           onKeyDown={handleKeyDown}
           disabled={disabled || loading}
           placeholder={disabled ? "Select a conversation to start" : "Ask anything about your documents…"}
+          maxLength={8000}
           rows={1}
           className="flex-1 bg-transparent text-sm text-white placeholder-slate-600 resize-none outline-none leading-relaxed py-1 min-h-[24px] max-h-[160px] scrollbar-thin"
         />

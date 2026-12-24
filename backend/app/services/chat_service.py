@@ -2,6 +2,7 @@
 Orchestrates the full RAG question-answering pipeline:
 load context → agent decision → retrieval → build prompt → generate answer → persist.
 """
+import secrets
 from typing import List, Dict, Any, Tuple
 from sqlalchemy.orm import Session
 from fastapi import HTTPException
@@ -16,7 +17,7 @@ from app.services.agent_service import agent_service
 from app.services.retrieval_service import retrieval_service
 from app.services.summary_service import summary_service
 from app.integrations.openrouter_client import openrouter_client
-from app.agents.prompts import ANSWER_GENERATION_SYSTEM
+from app.agents.prompts import ANSWER_GENERATION_SYSTEM, ANSWER_GENERATION_USER
 from app.models.chunk import DocumentChunk
 from app.schemas.chat_schema import SourceInfo
 
@@ -46,7 +47,10 @@ class ChatService:
             recent_messages=recent_for_agent,
             available_documents=docs_info,
         )
-        logger.info(f"Agent decision: {decision}")
+        logger.info(
+            f"Agent decision: strategy={decision.get('strategy')}, "
+            f"requires_retrieval={decision.get('requires_retrieval')}"
+        )
 
         # 4. Execute retrieval if required
         retrieved: List[Tuple[DocumentChunk, float]] = []
@@ -85,14 +89,18 @@ class ChatService:
         context_str = "\n\n---\n\n".join(context_parts) if context_parts else "No relevant documents found."
 
         # 6. Build LLM message list
-        system_msg = ANSWER_GENERATION_SYSTEM.format(
+        # Uploaded text stays out of the system role, fenced by a tag that a
+        # document cannot predict and therefore cannot close early.
+        user_msg_content = ANSWER_GENERATION_USER.format(
+            boundary=secrets.token_hex(8),
             summary=conv.summary or "No summary yet.",
             context=context_str,
+            question=question,
         )
-        llm_messages: List[Dict[str, str]] = [{"role": "system", "content": system_msg}]
+        llm_messages: List[Dict[str, str]] = [{"role": "system", "content": ANSWER_GENERATION_SYSTEM}]
         for m in recent_msgs[-8:]:
             llm_messages.append({"role": m.role, "content": m.content})
-        llm_messages.append({"role": "user", "content": question})
+        llm_messages.append({"role": "user", "content": user_msg_content})
 
         # 7. Generate answer
         if settings.OPENROUTER_API_KEY and settings.OPENROUTER_API_KEY != "YOUR_OPENROUTER_API_KEY_HERE":

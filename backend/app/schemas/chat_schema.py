@@ -1,10 +1,17 @@
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 
 
 class MessageCreate(BaseModel):
-    content: str
+    content: str = Field(min_length=1, max_length=8000)
+
+    @field_validator("content")
+    @classmethod
+    def reject_blank_and_nul(cls, v: str) -> str:
+        if not v.strip() or "\x00" in v:
+            raise ValueError("must contain text and no NUL characters")
+        return v
 
 
 class MessageResponse(BaseModel):

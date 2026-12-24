@@ -6,6 +6,7 @@ Runs the pipeline in a background thread so the API can report progress
 (stage, chunk counts, percentage) while processing runs.
 """
 import os
+import threading
 from typing import Optional
 from sqlalchemy.orm import Session, sessionmaker
 from fastapi import UploadFile, HTTPException
@@ -16,6 +17,11 @@ from app.repositories.document_repository import document_repo
 from app.repositories.chunk_repository import chunk_repo
 from app.models.chunk import DocumentChunk
 from app.document_processing.chunker import chunk_text
+from app.document_processing.file_validator import (
+    InvalidFileError,
+    safe_display_name,
+    validate_content,
+)
 from app.document_processing.keyword_extractor import extract_keywords
 from app.document_processing.metadata_extractor import extract_metadata
 from app.document_processing.extractors.pdf_extractor import extract_pdf
@@ -33,6 +39,10 @@ ALLOWED_TYPES = {
 }
 
 
+# Parsing, OCR and embedding are expensive; extra uploads wait their turn.
+_processing_slots = threading.BoundedSemaphore(max(1, settings.MAX_CONCURRENT_PROCESSING))
+
+
 class DocumentService:
     def _ensure_upload_dir(self):
         os.makedirs(settings.UPLOAD_DIRECTORY, exist_ok=True)
@@ -46,7 +56,7 @@ class DocumentService:
             if ext not in ext_map:
                 raise HTTPException(
                     status_code=415,
-                    detail=f"Unsupported file type: {content_type}. Allowed: PDF, DOCX, TXT, MD",
+                    detail="Unsupported file type. Allowed: PDF, DOCX, TXT, MD",
                 )
             return ext_map[ext]
         return ALLOWED_TYPES[content_type]
@@ -104,6 +114,10 @@ class DocumentService:
         doc.status = status
         db.commit()
 
+    def _run_pipeline_when_free(self, *args):
+        with _processing_slots:
+            self._run_pipeline(*args)
+
     def _run_pipeline(self, session_factory, conversation_id: str, document_id: str, file_path: str, file_name: str, file_type: str, file_size: int):
         """Execute the full processing pipeline in a background thread (own DB session)."""
         db = session_factory()
@@ -138,6 +152,10 @@ class DocumentService:
             self._update_progress(db, document_id, "processing", "Chunking content", 40.0)
             raw_chunks = chunk_text(pages)
             chunk_total = len(raw_chunks)
+            if chunk_total > settings.MAX_CHUNKS_PER_DOCUMENT:
+                raise ValueError(
+                    f"Document has {chunk_total} chunks (limit {settings.MAX_CHUNKS_PER_DOCUMENT})"
+                )
             logger.info(f"Chunking complete: {len(pages)} pages → {chunk_total} chunks")
             self._update_progress(db, document_id, "processing", "Chunking content", 55.0, 0, chunk_total, 100.0)
 
@@ -195,12 +213,13 @@ class DocumentService:
             self._update_progress(db, document_id, "ready", "Complete", 100.0, chunk_total, chunk_total, 100.0)
             logger.info(f"Pipeline complete for document {document_id}: {chunk_total} chunks processed successfully")
         except HTTPException:
+            db.rollback()
             self._update_progress(db, document_id, "error", "Failed", 100.0)
             logger.exception("Document processing failed (HTTP)")
         except Exception as e:
+            db.rollback()  # a failed statement leaves the session unusable
             self._update_progress(db, document_id, "error", "Failed", 100.0)
             logger.error(f"Document processing failed: {e}", exc_info=True)
-            raise
         finally:
             db.close()
 
@@ -210,10 +229,22 @@ class DocumentService:
         off the pipeline in a background thread. Returns the created Document.
         """
         file_type = self._validate_file(file)
+        try:
+            validate_content(file.file, file_type)
+        except InvalidFileError as e:
+            raise HTTPException(status_code=415, detail=str(e))
+        if (
+            document_repo.count_by_conversation(db, conversation_id)
+            >= settings.MAX_DOCUMENTS_PER_CONVERSATION
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=f"A conversation can hold at most {settings.MAX_DOCUMENTS_PER_CONVERSATION} documents",
+            )
         doc = document_repo.create(
             db=db,
             conversation_id=conversation_id,
-            file_name=file.filename or "unknown",
+            file_name=safe_display_name(file.filename or ""),
             file_type=file_type,
             file_size=0,
             storage_path="",
@@ -222,13 +253,33 @@ class DocumentService:
         path, size = self._save_file_safely(db, doc, file)
 
         session_factory = sessionmaker(bind=db.bind, autocommit=False, autoflush=False)
-        import threading
         threading.Thread(
-            target=self._run_pipeline,
+            target=self._run_pipeline_when_free,
             args=(session_factory, conversation_id, doc.id, path, doc.file_name, file_type, size),
             daemon=True,
         ).start()
         return doc
+
+    def remove_file(self, path: str) -> None:
+        """Delete an uploaded file, refusing anything outside the upload directory."""
+        if not path:
+            return
+        root = os.path.realpath(settings.UPLOAD_DIRECTORY)
+        target = os.path.realpath(path)
+        if os.path.dirname(target) != root:
+            logger.error("Refusing to delete a file outside the upload directory")
+            return
+        try:
+            os.remove(target)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            logger.error(f"Could not delete uploaded file: {e}")
+
+    def delete(self, db: Session, doc) -> None:
+        path = doc.storage_path
+        document_repo.delete(db, doc.id)
+        self.remove_file(path)
 
     def _save_file_safely(self, db: Session, doc, file: UploadFile) -> tuple[str, int]:
         try:
